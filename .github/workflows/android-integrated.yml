@@ -50,7 +50,7 @@ jobs:
           mkdir -p work/xash/android/app/src/main/jniLibs
           found=0
           for abi in armeabi-v7a arm64-v8a x86; do
-            lib="$(find work/tf15/android/app/build/intermediates/cmake -path "*/obj/$abi/libclient.so" -print -quit)"
+            lib="$(find work/tf15/android/app -type f -name libclient.so -path "*/$abi/*" -print -quit)"
             if [[ -n "$lib" ]]; then
               mkdir -p "work/xash/android/app/src/main/jniLibs/$abi"
               cp "$lib" "work/xash/android/app/src/main/jniLibs/$abi/libclient.so"
