@@ -1,0 +1,104 @@
+name: Build integrated TFC Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - tfc-android-integration
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Build single-package Xash3D + TF15 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout integration repository
+        uses: actions/checkout@v4
+
+      - name: Install Android SDK components
+        uses: android-actions/setup-android@v3
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install required Android NDKs
+        run: |
+          sdkmanager "ndk;28.2.13676358" "ndk;29.0.14206865" "cmake;3.22.1"
+
+      - name: Fetch upstream engine and client sources
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/FWGS/xash3d-fwgs.git work/xash
+          git clone --depth 1 --recurse-submodules https://github.com/FWGS/tf15-client.git work/tf15
+
+      - name: Build TF15 native client
+        working-directory: work/tf15/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleGitDebug
+
+      - name: Stage TF15 client library into Xash3D app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/xash/android/app/src/main/jniLibs
+          found=0
+          for abi in armeabi-v7a arm64-v8a x86; do
+            lib="$(find work/tf15/android/app/build/intermediates/cmake -path "*/obj/$abi/libclient.so" -print -quit)"
+            if [[ -n "$lib" ]]; then
+              mkdir -p "work/xash/android/app/src/main/jniLibs/$abi"
+              cp "$lib" "work/xash/android/app/src/main/jniLibs/$abi/libclient.so"
+              echo "Staged $abi: $lib"
+              found=$((found + 1))
+            else
+              echo "::warning::TF15 client library not found for $abi"
+            fi
+          done
+          test "$found" -gt 0 || { echo "::error::No TF15 libclient.so outputs were found"; exit 1; }
+
+      - name: Route TFC to the in-app native client
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("work/xash/android/app/src/main/java/su/xash/engine/model/Game.kt")
+          s = p.read_text()
+          old = '''\t\tif (gamedir.equals("tfc", ignoreCase = true))
+          \t\t\treturn arrayOf("su.xash.tf15client.test", "su.xash.tf15client")'''
+          new = '''\t\tif (gamedir.equals("tfc", ignoreCase = true))
+          \t\t\treturn arrayOf(BuildConfig.APPLICATION_ID)'''
+          if old not in s:
+              raise SystemExit("Could not find the expected TFC package selection block in Game.kt")
+          p.write_text(s.replace(old, new, 1))
+          PY
+
+      - name: Build the single Xash3D Android app
+        working-directory: work/xash/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Verify APK contains engine and TF15 client libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find work/xash/android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          mkdir -p out
+          cp "$apk" out/TFC-Integrated-debug.apk
+          unzip -l out/TFC-Integrated-debug.apk > out/apk-contents.txt
+          grep -q 'libclient.so' out/apk-contents.txt
+          grep -q 'libxash.so' out/apk-contents.txt
+          echo "Verified APK: out/TFC-Integrated-debug.apk"
+          grep -E 'lib/(arm64-v8a|armeabi-v7a|x86)/(libclient|libxash|libSDL2).*\.so' out/apk-contents.txt || true
+
+      - name: Upload integrated APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TFC-Integrated-debug
+          path: out/TFC-Integrated-debug.apk
+          if-no-files-found: error
