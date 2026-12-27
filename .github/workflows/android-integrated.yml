@@ -50,17 +50,24 @@ jobs:
           mkdir -p work/xash/android/app/src/main/jniLibs
           found=0
           for abi in armeabi-v7a arm64-v8a x86; do
-            lib="$(find work/tf15/android/app -type f -name libclient.so -path "*/$abi/*" -print -quit)"
+            # TF15 follows Xash3D's platform/architecture library naming scheme.
+            # Android outputs are named libclient_android_<arch>.so, not libclient.so.
+            case "$abi" in
+              armeabi-v7a) arch="armv7" ;;
+              arm64-v8a) arch="arm64" ;;
+              x86) arch="i386" ;;
+            esac
+            lib="$(find work/tf15/android/app -type f -name "libclient_android_${arch}.so" -print -quit)"
             if [[ -n "$lib" ]]; then
               mkdir -p "work/xash/android/app/src/main/jniLibs/$abi"
-              cp "$lib" "work/xash/android/app/src/main/jniLibs/$abi/libclient.so"
+              cp "$lib" "work/xash/android/app/src/main/jniLibs/$abi/"
               echo "Staged $abi: $lib"
               found=$((found + 1))
             else
-              echo "::warning::TF15 client library not found for $abi"
+              echo "::warning::TF15 client library not found for $abi (expected libclient_android_${arch}.so)"
             fi
           done
-          test "$found" -gt 0 || { echo "::error::No TF15 libclient.so outputs were found"; exit 1; }
+          test "$found" -gt 0 || { echo "::error::No architecture-named TF15 client libraries were found"; exit 1; }
 
       - name: Route TFC to the in-app native client
         shell: bash
@@ -93,7 +100,7 @@ jobs:
           mkdir -p out
           cp "$apk" out/TFC-Integrated-debug.apk
           unzip -l out/TFC-Integrated-debug.apk > out/apk-contents.txt
-          grep -q 'libclient.so' out/apk-contents.txt
+          grep -Eq 'libclient_android_[^/]+\.so' out/apk-contents.txt
           grep -q 'libxash.so' out/apk-contents.txt
           echo "Verified APK: out/TFC-Integrated-debug.apk"
           grep -E 'lib/(arm64-v8a|armeabi-v7a|x86)/(libclient|libxash|libSDL2).*\.so' out/apk-contents.txt || true
